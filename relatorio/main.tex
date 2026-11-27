@@ -1,0 +1,239 @@
+\documentclass[10pt,twocolumn,a4paper]{article}
+\usepackage[top=2cm, bottom=2cm, left=1.5cm, right=1.5cm]{geometry}
+\usepackage{fontspec}
+\usepackage[portuguese, provide=*]{babel}
+\usepackage{enumitem}
+\setlist[itemize]{label=-}
+
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{float}
+\usepackage{hyperref}
+\usepackage{graphicx}
+\usepackage{xcolor}
+
+\newcommand{\Qhat}{\hat{Q}^\star}
+
+\title{\vspace{-1.5cm}\textbf{Aprendizado por Reforço para o Controle de um Robô Coletor de Lixo: \textit{Q-Learning} Tabular e o Compromisso entre Exploração e Explotação}}
+\author{
+    \textbf{Roberto Júnior Cassimiro Campolina}\\
+    \textit{Universidade Federal de Minas Gerais (UFMG), Departamento de Engenharia Elétrica}\\
+    \textit{Disciplina: Fundamentos de Inteligência Artificial, Trabalho Prático 3}\\
+    \textit{Belo Horizonte, MG, Brasil}
+}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\noindent\textbf{\textit{Resumo}}\; Este trabalho aplica o \textit{Q-learning} tabular ao controle de Marvin, um robô que coleta lixo em uma grade $50\times50$ com paredes e que percebe apenas a própria célula e as quatro vizinhas. O problema é modelado como um MDP com 162 estados perceptuais e 7 ações, e o agente aprende sem conhecer a transição nem a recompensa. A taxa de aprendizado e o fator de desconto foram escolhidos por uma varredura com sementes separadas ($\alpha=0{,}9$, $\gamma=0{,}5$). Na varredura de $\epsilon$ fixo, os valores 0,05 e 0,1 obtiveram as maiores recompensas nos últimos episódios, sem diferença significativa entre eles, e os extremos falham por motivos opostos: $\epsilon=0$ quase não explora a \textit{Q-table} e $\epsilon=1$ conhece 91\% dela mas não usa o que aprendeu. Entre as agendas de decaimento, a constante foi a melhor a partir do 21º episódio, com diferença significativa no fim do treino. A política gananciosa extraída da \textit{Q-table} aprende o comportamento reativo, mas, usada sozinha, entra em ciclos, porque a percepção não distingue posições diferentes.
+
+\vspace{0.3cm}
+\noindent\textbf{\textit{Palavras-chave}}\; aprendizado por reforço; \textit{Q-learning}; exploração e explotação; $\epsilon$-greedy; processo de decisão de Markov; observabilidade parcial.
+
+\vspace{0.5cm}
+
+%======================================================================
+\section{Introdução}
+%======================================================================
+
+Marvin é um robô que deve coletar lixo em um ambiente bidimensional sem conhecer o modelo do ambiente: ele não sabe onde está, não enxerga a grade inteira e só observa as cinco células ao seu redor. O problema é uma versão maior do robô Robby~\cite{mitchell2009}, e o objetivo é que Marvin aprenda, apenas pelas recompensas que recebe, uma política que colete o máximo de lixo em episódios de 1\,000 passos.
+
+O algoritmo é o \textit{Q-learning} tabular~\cite{watkins1992,sutton2018}, que aprende os valores das ações diretamente das transições observadas, sem estimar o modelo. O ponto central do trabalho é o compromisso entre \textit{exploração} (tentar ações ainda pouco conhecidas) e \textit{explotação} (usar a ação que parece melhor), medido por uma varredura de $\epsilon$ fixo e por três agendas de decaimento. A Seção~\ref{sec:modelagem} apresenta a modelagem como MDP, a Seção~\ref{sec:algoritmo} descreve o ambiente e o agente, a Seção~\ref{sec:protocolo} detalha o protocolo, a Seção~\ref{sec:resultados} traz os resultados e a análise, e a Seção~\ref{sec:conclusoes}, as conclusões.
+
+%======================================================================
+\section{Modelagem do Problema}\label{sec:modelagem}
+%======================================================================
+
+A grade tem $50\times50$ células, identificadas por $(x,y)$, com $x$ a coluna, $y$ a linha e a origem no canto superior esquerdo. Cada célula é vazia, tem lixo ou é parede, e Marvin sempre começa em $s_{\text{start}}=(0,0)$. A notação segue a do enunciado: $T(s,a,s')$ e $R(s,a,s')$ são a transição e a recompensa, desconhecidas pelo agente, e $\Qhat(s,a)$ é a estimativa de $Q^\star(s,a)$.
+
+\textbf{Estados.} O estado é a percepção de Marvin, $s=(c_{\text{atual}},c_N,c_S,c_L,c_O)$, com $c_{\text{atual}}\in\{\text{vazio},\text{lixo}\}$ e os vizinhos em $\{\text{vazio},\text{lixo},\text{parede}\}$. A posição $(x,y)$ foi descartada porque Marvin não a observa. Como a célula atual nunca é parede, $|\mathcal{S}|=2\cdot3^4=162$, e a \textit{Q-table} tem $162\times7=1\,134$ entradas. Fora da grade, o sensor lê parede, coerente com a regra de que sair da grade equivale a colidir com uma parede.
+
+\textbf{Ações.} $\mathcal{A}(s)=\{\text{norte},\allowbreak\text{sul},\allowbreak\text{leste},\allowbreak\text{oeste},\allowbreak\text{aleatória},\allowbreak\text{parado},\allowbreak\text{coletar}\}$ em todos os estados. O conjunto não depende de $s$ porque nenhuma ação é proibida: mover-se contra uma parede ou coletar onde não há lixo é permitido e apenas penalizado, e é a penalidade que ensina o agente a evitar essas ações.
+
+\textbf{Recompensa.} Com $d$ a direção do movimento (a escolhida ou, na ação aleatória, a sorteada), a recompensa é dada pela Tabela~\ref{tab:recompensa}. Ela depende do par $(s,a)$ e do resultado da ação, e não só do estado.
+
+\begin{table}[H]
+\centering
+\caption{Função de recompensa $R(s,a,s')$.}
+\label{tab:recompensa}
+\small
+\begin{tabular}{lr}
+\toprule
+Caso & $R(s,a,s')$\\
+\midrule
+$a=\text{coletar}$ e $c_{\text{atual}}=\text{lixo}$ & $+10$\\
+$a=\text{coletar}$ e $c_{\text{atual}}=\text{vazio}$ & $-1$\\
+$a$ é movimento e $c_d=\text{parede}$ & $-5$\\
+demais casos (movimento válido, parado) & $0$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Transição.} A única ação estocástica é a aleatória, que sorteia uma das quatro direções com probabilidade $1/4$; se a direção sorteada tem parede, Marvin permanece onde está. Com parede apenas ao norte, por exemplo, ele fica parado com probabilidade $1/4$ e vai para sul, leste ou oeste com $1/4$ cada. Nas outras seis ações, $T(s,a,s')=1$ para o único $s'$ resultante e $0$ para os demais. Isso vale para o estado completo do mundo (posição e mapa de lixo); na percepção, mesmo um movimento determinístico leva a percepções diferentes, porque revela células que Marvin ainda não via.
+
+\textbf{Fator de desconto.} Adotou-se $\gamma=0{,}5$, escolhido pela varredura da Seção~\ref{sec:protocolo}. Como Marvin só enxerga as células vizinhas, as consequências de uma ação se concentram nos próximos passos: com $\gamma=0{,}5$, coletar um lixo no passo seguinte ainda vale $10\cdot0{,}5=5$, o suficiente para que andar até um lixo visível tenha valor, sem acumular estimativas de muitos passos à frente que a percepção não distingue.
+
+\textbf{Fim do episódio.} Nenhum estado é terminal: $\text{IsEnd}(s)$ é falso para todo $s$, e o episódio termina pelo relógio, após $H=1\,000$ passos. Como o tempo não faz parte do estado, Marvin não sabe que está no último passo, e a atualização continua usando $r+\gamma\max_{a'}\Qhat(s',a')$ também nesse passo; zerar o termo futuro apenas ali daria dois alvos diferentes para o mesmo estado~\cite{pardo2018}. Como é um passo em mil, o efeito prático é pequeno.
+
+%======================================================================
+\section{Ambiente e Agente}\label{sec:algoritmo}
+%======================================================================
+
+\subsection{Ambiente}
+
+As paredes ocupam segmentos horizontais ou verticais de 1 a 3 células, como no recorte do enunciado, e são sorteadas uma única vez, com semente fixa, até cobrir 13\% da grade. Uma busca em largura a partir de $(0,0)$ transforma em parede as células livres isoladas, que Marvin nunca alcançaria; ao final, as paredes ocupam 13,3\% da grade e restam 2\,168 células livres. A cada \texttt{reset()}, o lixo é sorteado de novo em 15\% das células livres (325 lixos), e Marvin volta a $(0,0)$; as paredes não mudam entre episódios. Neste mapa, 160 das 162 percepções podem ocorrer: falta apenas a célula cercada por quatro paredes. A grade é guardada com uma moldura de paredes, de modo que sair da grade e colidir com uma parede são o mesmo caso no código.
+
+\subsection{\textit{Q-learning} com política $\epsilon$-greedy}
+
+A \textit{Q-table} é uma matriz $162\times7$ iniciada com $Q_0=0$, e cada percepção é convertida na linha $s=81\,c_{\text{atual}}+27\,c_N+9\,c_S+3\,c_L+c_O$, com vazio, lixo e parede codificados como 0, 1 e 2. A cada transição observada $(s,a,r,s')$, a estimativa é atualizada por
+\begin{equation}
+  \Qhat(s,a)\leftarrow(1-\alpha)\,\Qhat(s,a)+\alpha\Big[r+\gamma\max_{a'\in\mathcal{A}(s')}\Qhat(s',a')\Big].
+  \label{eq:qlearning}
+\end{equation}
+A política de atuação é a $\epsilon$-greedy: com probabilidade $\epsilon$, sorteia-se uma das sete ações (inclusive a gananciosa); caso contrário, escolhe-se a de maior $\Qhat$. Empates no máximo são desfeitos por sorteio entre as ações empatadas~\cite{sutton2018}; no início todas valem zero, e escolher sempre a primeira da lista criaria uma preferência arbitrária por norte.
+
+\textbf{Verificação.} Antes dos experimentos, testes automáticos conferem cada regra do ambiente em um canto montado à mão (colisão com a borda e com parede, coleta com e sem lixo, remoção do lixo coletado e permanência em ``parado''), a frequência de movimentos inválidos da ação aleatória numa célula com três lados bloqueados (0,7498, contra $3/4$ esperado em 20\,000 sorteios) e a Eq.~\eqref{eq:qlearning} contra o exemplo numérico das notas de aula ($0{,}4056$).
+
+%======================================================================
+\section{Protocolo Experimental}\label{sec:protocolo}
+%======================================================================
+
+Cada execução treina um agente do zero por $K=500$ episódios de $H=1\,000$ passos e usa dois geradores independentes, um para o ambiente (lixo e direção da ação aleatória) e outro para o agente (exploração e desempates). Assim, duas configurações rodadas com a mesma semente veem exatamente os mesmos sorteios de lixo, e a diferença entre elas vem só do agente. Os resultados são médias de 10 execuções (sementes 0 a 9).
+
+\textbf{Métricas.} Por episódio, registram-se a recompensa total, os lixos coletados, as coletas malsucedidas e os movimentos inválidos; ao final, a fração dos pares $(s,a)$ visitados ao menos uma vez. Como o \textit{Q-learning} aprende fora da política que executa, a recompensa durante o treino inclui as ações exploratórias; por isso a \textit{Q-table} final também é avaliada como \textit{política congelada}, sem exploração e sem aprendizado, em 20 episódios de teste com sementes próprias. As comparações usam o teste de Mann--Whitney~\cite{mann1947} bilateral sobre a recompensa média dos últimos 50 episódios, com os $p$-valores de cada família ajustados pela correção de Holm~\cite{holm1979} e nível de significância $0{,}05$.
+
+\textbf{Escolha de $\alpha$ e $\gamma$.} Foram testados $\alpha\in\{0{,}05;\,0{,}1;\,0{,}2;\,0{,}5;\,0{,}7;\,0{,}9\}$ e $\gamma\in\{0;\,0{,}5;\,0{,}9;\,0{,}95;\,0{,}99\}$, com $\epsilon=0{,}1$ e 5 execuções por par, em sementes separadas das usadas nos resultados (100 a 104), para que a escolha não fosse feita olhando as execuções reportadas; os seis melhores pares receberam mais 10 execuções (105 a 114). O critério foi a recompensa média dos últimos 50 episódios (Figura~\ref{fig:calibracao}). O melhor par foi $\alpha=0{,}9$ e $\gamma=0{,}5$ ($323{,}8\pm9{,}8$, média e erro-padrão em 15 execuções), e com $\gamma=0{,}5$ a recompensa cresce com $\alpha$ (268,6; 290,2; 300,8 e 323,8 para $\alpha$ = 0,2; 0,5; 0,7 e 0,9). Com $\gamma=0$, todos os $\alpha$ dão exatamente 169,9: sem termo futuro, $\Qhat(s,a)$ só aprende a recompensa imediata, $\alpha$ altera apenas a velocidade da convergência, e a ação de maior valor é a mesma. Com $\gamma=0{,}99$ o desempenho cai, tanto mais quanto maior $\alpha$.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.85\textwidth]{figuras/alphaGammaSweep.pdf}
+\caption{Escolha de $\alpha$ e $\gamma$ com $\epsilon=0{,}1$. Esquerda: recompensa média dos últimos 50 episódios, média e desvio-padrão de 5 execuções. Direita: curvas com $\alpha=0{,}9$, média de 5 execuções e média móvel de 20 episódios.}
+\label{fig:calibracao}
+\vspace{4pt}
+\includegraphics[width=0.85\textwidth]{figuras/mainTraining.pdf}
+\caption{Treino com $\alpha=0{,}9$, $\gamma=0{,}5$ e $\epsilon=0{,}1$, média de 10 execuções. As linhas grossas são a média móvel de 20 episódios, e a faixa vai da menor à maior execução.}
+\label{fig:treino}
+\end{figure*}
+
+%======================================================================
+\section{Resultados e Análise}\label{sec:resultados}
+%======================================================================
+
+\subsection{Treinamento}
+
+A recompensa sobe rapidamente e se estabiliza por volta do episódio 60 (Figura~\ref{fig:treino}), passando de 206,7 nos 50 primeiros episódios para 322,4 nos 50 últimos. As três séries de eventos explicam a subida: os lixos coletados passam de 29,8 para 40,5 por episódio, enquanto as coletas malsucedidas (14,6 para 13,9) e os movimentos inválidos (15,4 para 13,7) quase não mudam. Esses erros residuais são o que a exploração sozinha produz: com $\epsilon=0{,}1$ há cerca de 100 ações sorteadas por episódio, e cada ação sai em $1/7$ delas. Marvin aprende nos primeiros episódios a não errar por escolha própria, e o que eleva a recompensa é a coleta. Ao final do treino, 66,0\% dos 1\,134 pares $(s,a)$ foram visitados ao menos uma vez (de 63,8\% a 69,4\% entre as execuções).
+
+\subsection{Exploração versus explotação}
+
+Nesta seção apenas a estratégia de exploração muda; $\alpha$, $\gamma$, $K$, $H$ e as sementes ficam fixos. A Tabela~\ref{tab:epsilon} traz a varredura de $\epsilon$ fixo, com a coluna adicional da política congelada.
+
+\begin{table}[H]
+\centering
+\caption{Varredura de $\epsilon$ fixo: média $\pm$ desvio-padrão de 10 execuções. Recompensa média nos últimos 50 episódios, melhor episódio, fração da \textit{Q-table} visitada e recompensa da política congelada.}
+\label{tab:epsilon}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{crrrr}
+\toprule
+$\epsilon$ & Últimos 50 & Melhor ep. & \% visitada & Congelada\\
+\midrule
+0    & $39{,}0\pm16{,}5$ & $217{,}5\pm100{,}1$ & $36{,}2\pm2{,}3$ & $47{,}9\pm20{,}7$\\
+0,01 & $218{,}5\pm39{,}2$ & $688{,}4\pm70{,}8$ & $50{,}7\pm1{,}4$ & $71{,}0\pm111{,}8$\\
+0,05 & $288{,}9\pm38{,}7$ & $831{,}8\pm77{,}2$ & $60{,}5\pm1{,}5$ & $37{,}2\pm40{,}5$\\
+0,1  & $\mathbf{322{,}4\pm47{,}4}$ & $\mathbf{940{,}0\pm43{,}2}$ & $66{,}0\pm1{,}8$ & $12{,}4\pm6{,}4$\\
+0,3  & $224{,}0\pm32{,}3$ & $758{,}8\pm67{,}2$ & $77{,}5\pm1{,}3$ & $3{,}8\pm15{,}8$\\
+1,0  & $-696{,}1\pm20{,}5$ & $-235{,}3\pm68{,}0$ & $91{,}4\pm0{,}9$ & $-26{,}2\pm71{,}3$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Os dois extremos falham, e por motivos opostos. Com $\epsilon=0$, Marvin coleta apenas 3,9 lixos por episódio, mas quase não erra (0,1 movimento inválido): aprende que permanecer parado é seguro e, sem nada que o tire desse comportamento, nunca descobre onde está o lixo; só 36\% da \textit{Q-table} é visitada. Com $\epsilon=1$, o agente é o que mais conhece o ambiente, com 91\% da tabela visitada, mas age sempre ao acaso e comete 133 coletas malsucedidas e 133 movimentos inválidos por episódio. No primeiro caso o comportamento é coerente com um conhecimento pobre; no segundo, o conhecimento é amplo, mas o comportamento o ignora. A maior média está em $\epsilon=0{,}1$, que supera de forma significativa os valores 0; 0,01; 0,3 e 1 ($p\le0{,}003$ após Holm), mas não difere significativamente de $\epsilon=0{,}05$ ($p=0{,}16$): a faixa boa fica entre 0,05 e 0,1. Com $\epsilon=0{,}3$, Marvin coleta mais (44,8 lixos), mas já paga 42 coletas malsucedidas por episódio. A política congelada é ruim em todas as linhas, inclusive na de $\epsilon=1$, que tem a tabela mais completa, o que indica que o problema dela não é falta de conhecimento (Seção~\ref{sec:politica}).
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.85\textwidth]{figuras/exploration.pdf}
+\caption{Curvas de aprendizado com $\epsilon$ fixo (esquerda) e com as três agendas de decaimento (direita, com $\epsilon_k$ no detalhe), $\alpha=0{,}9$ e $\gamma=0{,}5$. Média de 10 execuções e média móvel de 20 episódios; na direita, a faixa vai da menor à maior execução.}
+\label{fig:exploracao}
+\vspace{4pt}
+\includegraphics[width=0.85\textwidth]{figuras/policyWalls.pdf}
+\caption{Ação escolhida pela maioria das 10 execuções nos estados com a célula atual vazia e sem lixo à vista, para cada padrão de paredes; entre parênteses, em quantas execuções ela aparece.}
+\label{fig:politica}
+\end{figure*}
+
+A Figura~\ref{fig:exploracao} compara as agendas constante ($\epsilon_k=0{,}1$), exponencial ($\epsilon_k=\max(0{,}01;\,0{,}99^k)$) e harmônica ($\epsilon_k=\max(0{,}01;\,1/k)$), e a Tabela~\ref{tab:agendas} resume cada fase do treinamento.
+
+\begin{table}[H]
+\centering
+\caption{Recompensa média por fase do treinamento (episódios), 10 execuções.}
+\label{tab:agendas}
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrrrr}
+\toprule
+Agenda & 1--20 & 21--100 & 101--300 & 301--500\\
+\midrule
+Constante & 101,3 & \textbf{297,4} & \textbf{315,5} & \textbf{325,1}\\
+Exponencial & $-519{,}9$ & $-50{,}9$ & 299,1 & 249,6\\
+Harmônica & \textbf{110,8} & 206,0 & 175,7 & 199,7\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A harmônica tem uma pequena vantagem nos 20 primeiros episódios, porque explora muito e decai rápido, mas a partir daí permanece em $\epsilon=0{,}01$ e herda o desempenho do $\epsilon=0{,}01$ fixo (cerca de 200). A exponencial paga caro no início, quando ainda age quase ao acaso, e tem o melhor momento entre os episódios 101 e 300, quando seu $\epsilon$ passa perto de 0,1 (por volta do episódio 230); depois desce a 0,01 e cai junto. A constante é a melhor a partir do 21º episódio e, nos últimos 50 episódios, supera de forma significativa a exponencial ($p=0{,}012$ após Holm) e a harmônica ($p=0{,}002$), que não diferem entre si ($p=0{,}12$). Neste problema, as ações sorteadas não servem apenas para aprender: são elas que tiram Marvin dos ciclos nas posições que ele não distingue, e por isso levar $\epsilon$ a quase zero prejudica o desempenho.
+
+\subsection{Política aprendida}\label{sec:politica}
+
+A política $\hat{\pi}(s)=\arg\max_a\Qhat(s,a)$ foi extraída das 10 \textit{Q-tables} da melhor configuração ($\epsilon=0{,}1$ constante), considerando a ação escolhida pela maioria das execuções. Ela nunca escolhe uma ação que gera penalidade (100\% dos estados) e, com um único lixo vizinho, anda até ele em 97,3\% dos estados. Com lixo na célula atual, porém, coleta em apenas 75,9\% dos estados, e em todas as exceções a ação coletar nunca foi tentada naquele estado. São estados raros, com lixo na célula e em vários vizinhos (mediana de 14 visitas, contra 120 nos estados em que a política coleta): andar até o lixo vizinho recebeu valor positivo primeiro, tornou-se a ação gananciosa, e com $\epsilon=0{,}1$ cada visita tem só $0{,}1/7$ de chance de sortear a coleta. É a falta de exploração da seção anterior aparecendo dentro de uma única tabela.
+
+Nos estados sem lixo à vista (Figura~\ref{fig:politica}), a política em geral se afasta das paredes, mas a direção varia entre execuções: no estado totalmente vazio, a ação mais votada aparece em apenas 4 de 10. Como a política gananciosa é determinística, a mesma percepção leva sempre à mesma ação, e a política congelada entra em ciclos de duas células. Em uma das execuções, por exemplo, Marvin vai de $(0,0)$, com parede ao norte e a oeste, para o sul e, em $(0,1)$, com parede só a oeste, volta ao norte, repetindo o movimento até o fim do episódio. Em 9 das 10 execuções a política congelada fica nesse vai e vem, na outra permanece parada, e em média visita 3 células em 1\,000 passos. Durante o treino isso não ocorre, porque $\epsilon$ sorteia ações e o $\alpha$ alto altera os valores a cada passo.
+
+\subsection{Discussão}
+
+A principal limitação da modelagem é que a percepção não é markoviana: centenas de células diferentes produzem a mesma percepção, e a melhor ação em cada uma depende do que Marvin não vê. O agente aprende bem o comportamento reativo (coletar, ir ao lixo visível e evitar paredes), mas, sem lixo à vista, quem resolve é o sorteio. Em problemas parcialmente observáveis, a melhor política sem memória pode precisar ser estocástica~\cite{singh1994}, e a política gananciosa sobre a \textit{Q-table} é sempre determinística. O desempenho reportado é, portanto, o do agente que aprende e explora ao mesmo tempo, critério adotado pelo enunciado; a \textit{Q-table} final, sozinha, não serve como controlador. Com $\alpha=0{,}9$, a tabela não converge: ela acompanha as experiências mais recentes, o que ajuda Marvin a sair dos ciclos durante o treino, mas não atende à condição de taxa decrescente que garante a convergência do \textit{Q-learning}~\cite{watkins1992}.
+
+%======================================================================
+\section{Conclusões}\label{sec:conclusoes}
+%======================================================================
+
+Com sementes fixas, sorteios de lixo comuns entre configurações e 10 execuções por configuração, os principais resultados são:
+
+\begin{itemize}
+  \item A percepção de cinco células é suficiente para aprender o comportamento reativo: Marvin passa de 29,8 para 40,5 lixos por episódio e deixa de errar por escolha própria; os erros restantes são o custo da exploração.
+  \item Os melhores valores fixos foram $\epsilon=0{,}05$ e $0{,}1$, sem diferença significativa entre eles, e os extremos falham por motivos opostos: $\epsilon=0$ conhece pouco do ambiente, e $\epsilon=1$ conhece muito, mas não usa o que sabe.
+  \item A agenda constante superou as de decaimento a partir do 21º episódio; a harmônica só leva vantagem no início, e a exponencial, quando seu $\epsilon$ passa perto de 0,1.
+  \item A política gananciosa congelada entra em ciclos, porque a percepção não distingue posições: a exploração permanente faz parte do controle, e não só do aprendizado.
+\end{itemize}
+
+\textbf{Limitações e trabalhos futuros.} Os resultados vêm de um único mapa de paredes e de uma única densidade de lixo, e podem mudar em outros mapas. Incluir memória no estado, como a última ação tomada, ou aprender políticas estocásticas~\cite{singh1994} são as hipóteses a testar para que a política aprendida funcione sem depender do sorteio.
+
+% Bibliografia
+\begin{thebibliography}{9}
+
+\bibitem{mitchell2009}
+M.~Mitchell, \textit{Complexity: A Guided Tour}. Oxford University Press, 2009. Cap.~9.
+
+\bibitem{watkins1992}
+C.~J. C.~H. Watkins and P.~Dayan, ``Q-learning,'' \textit{Machine Learning}, vol.~8, no.~3--4, pp.~279--292, 1992.
+
+\bibitem{sutton2018}
+R.~S. Sutton and A.~G. Barto, \textit{Reinforcement Learning: An Introduction}, 2nd~ed. MIT Press, 2018. Caps.~2 e 6.
+
+\bibitem{pardo2018}
+F.~Pardo, A.~Tavakoli, V.~Levdik, and P.~Kormushev, ``Time limits in reinforcement learning,'' in \textit{Proceedings of the 35th International Conference on Machine Learning}, PMLR, vol.~80, pp.~4045--4054, 2018.
+
+\bibitem{singh1994}
+S.~P. Singh, T.~Jaakkola, and M.~I. Jordan, ``Learning without state-estimation in partially observable Markovian decision processes,'' in \textit{Proceedings of the 11th International Conference on Machine Learning}, pp.~284--292, 1994.
+
+\bibitem{mann1947}
+H.~B. Mann and D.~R. Whitney, ``On a test of whether one of two random variables is stochastically larger than the other,'' \textit{Annals of Mathematical Statistics}, vol.~18, no.~1, pp.~50--60, 1947.
+
+\bibitem{holm1979}
+S.~Holm, ``A simple sequentially rejective multiple test procedure,'' \textit{Scandinavian Journal of Statistics}, vol.~6, no.~2, pp.~65--70, 1979.
+
+\end{thebibliography}
+
+\end{document}

@@ -1,10 +1,29 @@
-enunciado/
+# ============================================================
+# Ignora tudo por padrão e libera só o notebook, .py, .txt e .md,
+# e o fonte, as figuras e o PDF do relatório
+# ============================================================
+*
+!*/
+!.gitignore
+!*.ipynb
+!*.py
+!*.txt
+!*.md
+!relatorio/*.tex
+!relatorio/main.pdf
+!relatorio/figuras/*.pdf
+
+# ============================================================
+# Python e Jupyter
+# ============================================================
 __pycache__/
+*.py[cod]
 .ipynb_checkpoints/
-*.aux
-*.log
-*.out
-*.synctex.gz
-*.fls
-*.fdb_latexmk
-resultados/
+venv/
+.venv/
+
+# ============================================================
+# Enunciado (fica no Moodle) e saídas dos experimentos
+# ============================================================
+enunciado/
+outputs/
