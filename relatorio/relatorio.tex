@@ -75,10 +75,11 @@ para o único $s'$ resultante e $0$ para o resto. Isso vale olhando o mundo comp
 percepção, até um ``norte'' leva a percepções diferentes, porque ao andar ele passa a ver células que antes não via.
 
 \subsection*{Fator de desconto}
-% TODO Tarefa 3: confirmar gama com a varredura.
-$\gamma = 0{,}9$. Como o Marvin só enxerga uma célula à frente, o que ele faz agora só pesa nos próximos poucos
-passos. Com $\gamma = 0{,}9$, um lixo daqui a 10 passos ainda vale $10 \cdot 0{,}9^{10} \approx 3{,}5$ hoje: ele dá
-valor a andar até um lixo que está vendo, sem contar com recompensas a centenas de passos.
+% TODO: revisar com o Roberto (gama mudou de 0,9 para 0,5 depois da varredura).
+$\gamma = 0{,}5$. Como o Marvin só enxerga uma célula à frente, o que ele faz agora só pesa nos próximos poucos
+passos. Com $\gamma = 0{,}5$, coletar um lixo no passo seguinte ainda vale $10 \cdot 0{,}5 = 5$ hoje, o que basta
+para ele andar até um lixo que está vendo, sem ficar somando estimativas de muitos passos à frente, que a percepção
+dele não consegue distinguir bem. Esse valor saiu da varredura da Seção~\ref{sec:estrategias}.
 
 \subsection*{Fim do episódio}
 Não faz sentido falar em $\text{IsEnd}(s)$, porque nenhum estado encerra o episódio: quem encerra é o relógio, no
@@ -87,7 +88,7 @@ usando $r + \gamma \max_{a'} \Qhat(s', a')$, porque zerar o futuro só nesse pas
 mesmo estado \cite{pardo2018}. Como é um passo em mil, o efeito prático é pequeno.
 
 % =====================================================================
-\section{Estratégias adotadas}
+\section{Estratégias adotadas}\label{sec:estrategias}
 % TODO Tarefa 2 e 3: mapa (densidades), Q-table, epsilon-greedy com desempate por sorteio, escolha de alfa e gama.
 
 % =====================================================================
