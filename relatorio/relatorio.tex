@@ -1,0 +1,114 @@
+\documentclass[a4paper,11pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{geometry}
+\usepackage{enumitem}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage[hidelinks,bookmarks=false]{hyperref}
+
+\geometry{a4paper, margin=2.5cm}
+\setlist[itemize]{leftmargin=*, itemsep=2pt, topsep=2pt}
+\renewcommand{\figurename}{Figura}
+\renewcommand{\tablename}{Tabela}
+\renewcommand{\refname}{Referências}
+\graphicspath{{../figuras/}}
+
+\newcommand{\Qhat}{\hat{Q}^\star}
+
+\begin{document}
+
+\begin{titlepage}
+\centering
+{\large Universidade Federal de Minas Gerais\\ Fundamentos de Inteligência Artificial (EEE048)\par}
+\vspace{5cm}
+{\LARGE\bfseries Trabalho Prático 3\par}
+\vspace{0.5cm}
+{\Large Controle de um robô coletor de lixo com Q-Learning\par}
+\vspace{4cm}
+{\large Roberto Júnior Cassimiro Campolina\par}
+\vfill
+{\large Belo Horizonte, novembro de 2026\par}
+\end{titlepage}
+
+% =====================================================================
+\section{Ambiente e modelagem como MDP}
+
+\subsection*{Estados}
+O estado que eu adotei é a própria percepção do Marvin,
+$s = (c_{\text{atual}}, c_N, c_S, c_L, c_O)$, porque é a única informação que ele tem de verdade:
+ele não sabe onde está na grade, então um estado baseado em $(x, y)$ seria algo que ele nem consegue consultar.
+\begin{itemize}
+    \item $|\mathcal{S}| = 2 \cdot 3^4 = 162$ (a célula atual nunca é parede);
+    \item Q-table: $162 \times 7 = 1134$ entradas;
+    \item na borda, o sensor lê parede do lado de fora.
+\end{itemize}
+
+\subsection*{Ações}
+$\mathcal{A}(s) = \{\text{norte}, \text{sul}, \text{leste}, \text{oeste}, \text{aleatória}, \text{parado}, \text{coletar}\}$
+em todos os estados. Ele não depende de $s$ porque nenhuma ação é proibida: se o Marvin anda para a parede ou tenta
+coletar onde não tem lixo, a ação acontece e ele só é penalizado, e é essa penalidade que ensina o que não fazer.
+
+\subsection*{Recompensa}
+Sendo $d$ a direção do movimento (a escolhida, ou a sorteada na ação aleatória):
+\begin{center}
+\begin{tabular}{lc}
+\toprule
+Caso & $R(s, a, s')$ \\
+\midrule
+$a = \text{coletar}$ e $c_{\text{atual}} = \text{lixo}$ & $+10$ \\
+$a = \text{coletar}$ e $c_{\text{atual}} = \text{vazio}$ & $-1$ \\
+$a$ é movimento e $c_d = \text{parede}$ & $-5$ \\
+qualquer outro caso (movimento válido, parado) & $0$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection*{Transição}
+A ação estocástica é a aleatória: ela sorteia uma das quatro direções com probabilidade $1/4$, e se a direção
+sorteada tiver parede o Marvin fica onde está. Por exemplo, com parede só ao norte, ele fica parado com
+probabilidade $1/4$ e vai para sul, leste ou oeste com $1/4$ cada. Para as outras seis ações, $T(s, a, s') = 1$
+para o único $s'$ resultante e $0$ para o resto. Isso vale olhando o mundo completo (posição e lixo); olhando só a
+percepção, até um ``norte'' leva a percepções diferentes, porque ao andar ele passa a ver células que antes não via.
+
+\subsection*{Fator de desconto}
+% TODO Tarefa 3: confirmar gama com a varredura.
+$\gamma = 0{,}9$. Como o Marvin só enxerga uma célula à frente, o que ele faz agora só pesa nos próximos poucos
+passos. Com $\gamma = 0{,}9$, um lixo daqui a 10 passos ainda vale $10 \cdot 0{,}9^{10} \approx 3{,}5$ hoje: ele dá
+valor a andar até um lixo que está vendo, sem contar com recompensas a centenas de passos.
+
+\subsection*{Fim do episódio}
+Não faz sentido falar em $\text{IsEnd}(s)$, porque nenhum estado encerra o episódio: quem encerra é o relógio, no
+passo 1000. Como o tempo não faz parte do estado, o Marvin não sabe que está no último passo, então ali eu continuo
+usando $r + \gamma \max_{a'} \Qhat(s', a')$, porque zerar o futuro só nesse passo daria dois alvos diferentes para o
+mesmo estado \cite{pardo2018}. Como é um passo em mil, o efeito prático é pequeno.
+
+% =====================================================================
+\section{Estratégias adotadas}
+% TODO Tarefa 2 e 3: mapa (densidades), Q-table, epsilon-greedy com desempate por sorteio, escolha de alfa e gama.
+
+% =====================================================================
+\section{Treinamento}
+% TODO Tarefa 3: curva de aprendizado, séries de eventos, fração visitada.
+
+% =====================================================================
+\section{Exploração versus explotação}
+% TODO Tarefa 4: tabela do item (a) e agendas do item (b).
+
+% =====================================================================
+\section{A política aprendida}
+% TODO Tarefa 5.
+
+% =====================================================================
+\section{Discussão e limitações}
+% TODO: percepção não markoviana (estados confundidos), papel da ação aleatória.
+
+\begin{thebibliography}{9}
+\bibitem{pardo2018} F. Pardo, A. Tavakoli, V. Levdik e P. Kormushev. Time limits in reinforcement learning.
+\emph{Proceedings of the 35th International Conference on Machine Learning (ICML)}, PMLR 80, 2018.
+\end{thebibliography}
+
+\end{document}
