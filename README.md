@@ -5,7 +5,10 @@ Repositório dedicado ao desenvolvimento do Trabalho Prático 3 da disciplina **
 
 ## 👥 Autores
 
+- Rafael Campello Soares
+- Arthur Rafael Silva Teixeira
 - Roberto Júnior Cassimiro Campolina
+- Lucas Araújo Campos Szuster
 
 **Instituição:** Universidade Federal de Minas Gerais (UFMG)  
 **Departamento:** Departamento de Engenharia Elétrica  
